@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
-import { scrapeProduct } from './scraper.js';
-import { uploadProduct } from './uploader.js';
+import { scrapeProduct } from './src/publisher/scraper.js';
+import { uploadProduct } from './src/publisher/uploader.js';
 
 // Load environment variables
 dotenv.config();
@@ -108,4 +108,3 @@ main().catch((error) => {
   console.error('Fatal error:', error);
   process.exit(1);
 });
-

@@ -1,8 +1,56 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { TehranJanebiClient } from '../src/clients/tehranjanebi-client.js';
+import { reconcileInventories } from '../src/core/comparison-engine.js';
 
 describe('TehranJanebiClient (Adapter & Integration)', () => {
+  it('reads the product feed once and reports matches using sellable stock and the real product URL', async () => {
+    const productPath = '/product/example-product?variant=123#details';
+    const publicProductUrl = 'https://tehranjanebi.com/product/withdrawn';
+    const data = [
+      { id: 1, sku: '00123', in_stock: true, stock_quantity: 5, product_url: `https://panel.tehranjanebi.com${productPath}` },
+      { id: 2, sku: 'withdrawn', in_stock: false, stock_quantity: 8, product_url: publicProductUrl },
+      { id: 3, sku: null, in_stock: true, stock_quantity: 6 },
+      ...Array.from({ length: 497 }, (_, index) => ({ sku: `product-${index}` })),
+    ];
+    const requests = [];
+    const client = new TehranJanebiClient({
+      baseUrl: 'https://panel.tehranjanebi.com',
+      productsEndpoint: '/api/products',
+      snapshotFile: '',
+      httpClient: { async get(...args) {
+        requests.push(args);
+        return { data: { status: 'success', data } };
+      } },
+    });
+
+    const snapshot = await client.fetchInventorySnapshot();
+    assert.deepStrictEqual(requests, [['/api/products', { params: { limit: 500 } }]]);
+    assert.strictEqual(snapshot.limitReached, 500);
+    const report = reconcileInventories({
+      kianSmartProducts: [{ sku: '00123' }, { sku: 'withdrawn' }, { sku: '3' }],
+      tehranJanebiProducts: snapshot.products,
+      tehranJanebiFeedLimit: snapshot.limitReached,
+    });
+    assert.strictEqual(report.opportunities[0].tehranJanebiUrl, `https://tehranjanebi.com${productPath}`);
+    assert.strictEqual(report.unavailableOnBoth[0].sku, 'withdrawn');
+    assert.strictEqual(report.unavailableOnBoth[0].tehranJanebiUrl, publicProductUrl);
+    assert.strictEqual(report.missingOnTehranJanebi[0].sku, '3');
+    assert.match(report.missingOnTehranJanebi[0].reason, /returned TehranJanebi feed/);
+    assert.strictEqual(report.unmatchedRecords[0].id, 3);
+  });
+
+  it('rejects a malformed product feed response instead of reporting empty stock', async () => {
+    const client = new TehranJanebiClient({
+      baseUrl: 'https://panel.tehranjanebi.com',
+      productsEndpoint: '/api/products',
+      httpClient: { async get() {
+        return { data: { status: 'success' } };
+      } },
+    });
+    await assert.rejects(() => client.fetchInventorySnapshot(), /unexpected response/);
+  });
+
   // Test 7: Paginated responses from TehranJanebi
   it('7. should retrieve paginated wholesale products across multiple pages', async () => {
     let callCount = 0;

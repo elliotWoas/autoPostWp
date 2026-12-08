@@ -23,6 +23,7 @@ export function normalizeSku(sku) {
  */
 export function isTehranJanebiAvailable(product) {
   if (!product) return false;
+  if (typeof product.availableForSale === 'boolean') return product.availableForSale;
 
   // 1. Explicit quantity greater than zero takes precedence
   if (product.stock_quantity !== null && product.stock_quantity !== undefined) {
@@ -49,6 +50,7 @@ export function isTehranJanebiAvailable(product) {
  */
 export function isTehranJanebiOutOfStock(product) {
   if (!product) return false;
+  if (typeof product.availableForSale === 'boolean') return !product.availableForSale;
 
   if (product.stock_quantity !== null && product.stock_quantity !== undefined) {
     if (Number(product.stock_quantity) === 0) {
@@ -74,12 +76,14 @@ export function isTehranJanebiOutOfStock(product) {
  * @param {Array} params.kianSmartProducts Array of out-of-stock KianSmart products/variations
  * @param {Array} params.tehranJanebiProducts Array of TehranJanebi products from snapshot/API
  * @param {Array} [params.kianSmartUnmatched=[]] Optional pre-collected KianSmart items without SKU
+ * @param {number|null} [params.tehranJanebiFeedLimit=null] Feed limit when the response reached its cap
  * @returns {Object} Comprehensive reconciliation report
  */
 export function reconcileInventories({
   kianSmartProducts = [],
   tehranJanebiProducts = [],
-  kianSmartUnmatched = []
+  kianSmartUnmatched = [],
+  tehranJanebiFeedLimit = null
 } = {}) {
   if (!Array.isArray(kianSmartProducts)) {
     throw new TypeError('kianSmartProducts must be an Array');
@@ -164,7 +168,9 @@ export function reconcileInventories({
         kianSmartName: ksProd.name,
         kianSmartUrl: ksProd.permalink || '',
         kianSmartStockStatus: ksProd.stock_status || 'outofstock',
-        reason: 'SKU not found in TehranJanebi inventory'
+        reason: tehranJanebiFeedLimit
+          ? 'SKU not found in the returned TehranJanebi feed'
+          : 'SKU not found in TehranJanebi inventory'
       });
       continue;
     }
@@ -207,6 +213,7 @@ export function reconcileInventories({
 
   return {
     timestamp: new Date().toISOString(),
+    tehranJanebiFeedLimit,
     summary: {
       totalKianSmartOutOfStock: kianSmartProducts.length,
       totalTehranJanebiProducts: tehranJanebiProducts.length,

@@ -112,6 +112,7 @@ async function handleRequest(req, res) {
         kianSmartProducts: ksResult.items,
         tehranJanebiProducts: tjResult.products,
         kianSmartUnmatched: ksResult.unmatchedRecords,
+        tehranJanebiFeedLimit: tjResult.limitReached,
       });
 
       lastReconciliationResult = report;

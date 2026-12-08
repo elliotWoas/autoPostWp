@@ -3,6 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import { logger } from '../utils/logger.js';
 
+const PRODUCT_FEED_HOST = 'panel.tehranjanebi.com';
+const PRODUCT_FEED_BASE_URL = `https://${PRODUCT_FEED_HOST}`;
+const PRODUCT_FEED_LIMIT = 500;
+
 export class TehranJanebiClient {
   /**
    * @param {Object} [options]
@@ -20,6 +24,7 @@ export class TehranJanebiClient {
     this.apiKey = options.apiKey || process.env.TEHRANJANEBI_API_KEY || null;
     this.authToken = options.authToken || process.env.TEHRANJANEBI_AUTH_TOKEN || null;
     this.productsEndpoint = options.productsEndpoint || process.env.TEHRANJANEBI_PRODUCTS_ENDPOINT || '/api/products';
+    this.isProductFeed = this.baseUrl === PRODUCT_FEED_BASE_URL && this.productsEndpoint === '/api/products';
     this.timeout = options.timeout || parseInt(process.env.TEHRANJANEBI_TIMEOUT_MS || '15000', 10);
     this.maxRetries = options.maxRetries !== undefined ? options.maxRetries : parseInt(process.env.TEHRANJANEBI_MAX_RETRIES || '3', 10);
     this.snapshotFile = options.snapshotFile || process.env.TEHRANJANEBI_SNAPSHOT_FILE || null;
@@ -29,7 +34,7 @@ export class TehranJanebiClient {
     } else {
       const headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'application/json, text/plain, */*',
+        'Accept': this.isProductFeed ? 'application/json' : 'application/json, text/plain, */*',
       };
 
       if (this.apiKey) {
@@ -43,6 +48,7 @@ export class TehranJanebiClient {
         baseURL: this.baseUrl,
         timeout: this.timeout,
         headers,
+        ...(this.isProductFeed ? { maxRedirects: 0 } : {}),
       });
     }
   }
@@ -89,6 +95,21 @@ export class TehranJanebiClient {
     let totalPages = 1;
 
     try {
+      if (this.isProductFeed) {
+        const payload = await this._fetchPageWithRetry(1, PRODUCT_FEED_LIMIT);
+        if (payload?.status !== 'success' || !Array.isArray(payload.data)) {
+          throw new Error('TehranJanebi product feed returned an unexpected response. Expected a success status and a data array.');
+        }
+
+        const products = payload.data.map(item => this._normalizeProduct(item));
+        return {
+          products,
+          totalFetched: products.length,
+          source: 'api',
+          limitReached: products.length >= PRODUCT_FEED_LIMIT ? PRODUCT_FEED_LIMIT : null,
+        };
+      }
+
       while (true) {
         if (maxPages && page > maxPages) {
           logger.info('TehranJanebi', `Reached configured maxPages (${maxPages}).`);
@@ -149,7 +170,7 @@ export class TehranJanebiClient {
       try {
         attempts++;
         const response = await this.http.get(this.productsEndpoint, {
-          params: {
+          params: this.isProductFeed ? { limit: perPage } : {
             page,
             per_page: perPage,
             limit: perPage,
@@ -191,8 +212,8 @@ export class TehranJanebiClient {
     }
 
     // 1. SKU extraction and normalization
-    const rawSku = item.sku || item.product_id || item.code || item.id || '';
-    const sku = String(rawSku).trim();
+    const rawSku = this.isProductFeed ? item.sku : item.sku || item.product_id || item.code || item.id;
+    const sku = String(rawSku ?? '').trim();
 
     // 2. Product Name
     const name = item.name || item.title || item.product_name || 'Untitled TehranJanebi Product';
@@ -220,7 +241,10 @@ export class TehranJanebiClient {
 
     const rawStatus = String(item.stock_status || item.status || (item.is_available ? 'instock' : '') || '').toLowerCase().trim();
 
-    if (rawStatus === 'instock' || rawStatus === 'in_stock' || rawStatus === 'available' || rawStatus === 'موجود') {
+    const availableForSale = this.isProductFeed && typeof item.in_stock === 'boolean' ? item.in_stock : undefined;
+    if (availableForSale !== undefined) {
+      stock_status = availableForSale ? 'instock' : 'outofstock';
+    } else if (rawStatus === 'instock' || rawStatus === 'in_stock' || rawStatus === 'available' || rawStatus === 'موجود') {
       stock_status = 'instock';
     } else if (rawStatus === 'outofstock' || rawStatus === 'out_of_stock' || rawStatus === 'unavailable' || rawStatus === 'ناموجود') {
       stock_status = 'outofstock';
@@ -234,15 +258,23 @@ export class TehranJanebiClient {
 
     // 4. Product URL
     let productUrl = '';
-    if (item.url || item.permalink || item.link) {
+    if (this.isProductFeed && typeof item.product_url === 'string') {
+      const link = URL.canParse(item.product_url) ? new URL(item.product_url) : null;
+      if (link?.protocol === 'https:' || link?.protocol === 'http:') {
+        if (link.hostname === PRODUCT_FEED_HOST) {
+          link.hostname = 'tehranjanebi.com';
+        }
+        productUrl = link.href;
+      }
+    } else if (item.url || item.permalink || item.link) {
       const link = item.url || item.permalink || item.link;
       productUrl = link.startsWith('http') ? link : `${this.baseUrl}${link.startsWith('/') ? '' : '/'}${link}`;
     } else if (item.slug) {
       productUrl = `${this.baseUrl}/product/${item.slug}`;
-    } else if (sku) {
+    } else if (sku && !this.isProductFeed) {
       // TehranJanebi standard product link pattern: /product/{sku}
       productUrl = `${this.baseUrl}/product/${encodeURIComponent(sku)}`;
-    } else {
+    } else if (!this.isProductFeed) {
       productUrl = this.baseUrl;
     }
 
@@ -253,6 +285,7 @@ export class TehranJanebiClient {
       stock_status,
       stock_quantity,
       url: productUrl,
+      ...(availableForSale !== undefined ? { availableForSale } : {}),
       raw: item,
     };
   }

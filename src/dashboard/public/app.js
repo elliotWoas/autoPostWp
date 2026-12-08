@@ -28,6 +28,7 @@ const checkInventoryBtn = document.getElementById('checkInventoryBtn');
 const btnSpinner = document.getElementById('btnSpinner');
 const btnLabel = checkInventoryBtn.querySelector('.btn-label');
 const searchInput = document.getElementById('searchInput');
+const inventoryCoverageNotice = document.getElementById('inventoryCoverageNotice');
 const tableBody = document.getElementById('tableBody');
 const exportCsvBtn = document.getElementById('exportCsvBtn');
 const reviewedCounterWrap = document.getElementById('reviewedCounterWrap');
@@ -185,6 +186,12 @@ async function triggerReconciliation() {
  */
 function updateStatsAndCounts(data) {
   const summary = data.summary;
+  const feedLimit = data.tehranJanebiFeedLimit;
+
+  inventoryCoverageNotice.hidden = !feedLimit;
+  inventoryCoverageNotice.textContent = feedLimit
+    ? `TehranJanebi returned the latest ${feedLimit} products. Unmatched SKUs may be outside this feed.`
+    : '';
 
   statKianOutOfStock.textContent = summary.totalKianSmartOutOfStock || 0;
   statOpportunities.textContent = summary.opportunitiesCount || 0;
@@ -277,7 +284,8 @@ function renderReconciliationTable() {
     const sku = item.sku || '-';
     const isReviewed = sku !== '-' && appState.reviewedSkus.has(sku);
     const productName = item.kianSmartName || item.name || item.tehranJanebiName || 'Untitled Product';
-    const wholesaleUrl = item.tehranJanebiUrl || (item.sku ? `https://www.tehranjanebi.com/product/${encodeURIComponent(item.sku)}` : '#');
+    const outsideFeed = appState.activeTab === 'missing' && appState.reportData.tehranJanebiFeedLimit;
+    const wholesaleUrl = item.tehranJanebiUrl || (!outsideFeed && item.sku ? `https://www.tehranjanebi.com/product/${encodeURIComponent(item.sku)}` : '#');
     const hasWholesaleUrl = wholesaleUrl && wholesaleUrl !== '#';
 
     // Stock Quantity Display
@@ -295,7 +303,7 @@ function renderReconciliationTable() {
     } else if (item.tehranJanebiStockStatus === 'outofstock') {
       tjStatusBadge = '<span class="badge badge-outofstock">Out of Stock</span>';
     } else if (appState.activeTab === 'missing') {
-      tjStatusBadge = '<span class="badge badge-warning">Not Found</span>';
+      tjStatusBadge = `<span class="badge badge-warning">${outsideFeed ? 'Not Found in Feed' : 'Not Found'}</span>`;
     }
 
     return `
@@ -324,7 +332,7 @@ function renderReconciliationTable() {
         </td>
         <td style="text-align: center;">
           ${hasWholesaleUrl ? `
-            <a href="${wholesaleUrl}" target="_blank" rel="noopener noreferrer" class="link-btn">
+            <a href="${escapeHtml(wholesaleUrl)}" target="_blank" rel="noopener noreferrer" class="link-btn">
               View Wholesale ↗
             </a>
           ` : '<span class="text-muted">-</span>'}
